@@ -1,22 +1,25 @@
 /**
- * NovaSkill · Тестовое задание LENIVINS.AI · v2 (надёжный вебхук + диагностика)
+ * NovaSkill · Тестовое задание LENIVINS.AI · v4 (polling — основной режим)
  * Google Apps Script: заполняет Google-таблицу итогами (лист «Задание №1»)
  * и принимает email от Telegram-бота в лист «Задача 2».
  *
+ * ПОЧЕМУ POLLING: Telegram не принимает 302-редирект, который Apps Script
+ * всегда отдаёт на POST («Wrong response from the webhook: 302 Found»),
+ * из-за чего webhook-доставка зацикливается. Polling через getUpdates
+ * работает без редиректов; ответ бота приходит в течение ~минуты.
+ *
  * КАК ЗАПУСТИТЬ (в таблице: Расширения → Apps Script):
- * 1. Вставьте этот код, впишите BOT_TOKEN и WEBAPP_URL в CONFIG.
+ * 1. Вставьте этот код, впишите BOT_TOKEN в CONFIG.
  * 2. Выполните setup() (кнопка ▶) — создаются листы и итоги.
- * 3. Развернуть → Новое развёртывание → Веб-приложение:
- *    «Запуск от имени: я», «У кого есть доступ: Все». Скопируйте URL /exec.
- * 4. Впишите URL в CONFIG.WEBAPP_URL → сохраните → выполните setWebhook().
- * 5. Напишите боту /start и любой email — он появится на листе «Задача 2».
+ * 3. Выполните startPolling() — снимает вебхук, создаёт триггер раз в минуту
+ *    и сразу обрабатывает накопившиеся сообщения. Разрешите новые права.
+ * 4. Напишите боту /start и любой email — ответ придёт в течение ~минуты,
+ *    email появится на листе «Задача 2».
  *
- * ВАЖНО ПРИ ЛЮБОМ ИЗМЕНЕНИИ КОДА: Развернуть → Управление развёртываниями →
- * карандаш → Версия: НОВАЯ → Развернуть. Иначе вебхук работает на старом снапшоте.
- *
- * ДИАГНОСТИКА: getWebhookInfo() (очередь и ошибки Telegram), testDoPost()
- * (прогон логики без Telegram), doGet (откройте URL /exec в браузере — должно
- * показать {"ok":true}).
+ * Триггер выполняет АКТУАЛЬНЫЙ сохранённый код — передеплой не нужен.
+ * Остановить бота: stopPolling(). Диагностика: getWebhookInfo(), whoAmI(),
+ * testDoPost(), лист «Лог вебхука» (журнал всех входящих сообщений).
+ * Webhook-функции (setWebhook и др.) оставлены для справки, не используйте.
  */
 
 var CONFIG = {
@@ -86,7 +89,7 @@ function ensureEmailSheet_() {
   return s2;
 }
 
-/* ---------- Telegram webhook ---------- */
+/* ---------- Обработка обновлений (общая для webhook и polling) ---------- */
 
 function doGet() {
   // Откройте URL /exec в браузере: {"ok":true} = деплой живой и отвечает.
@@ -95,53 +98,109 @@ function doGet() {
 
 function doPost(e) {
   try {
-    var update = JSON.parse(e.postData.contents);
-    var msg = update.message || update.edited_message;
-    if (!msg || !msg.text) return ok();
-
-    var chatId = msg.chat.id;
-    var text = String(msg.text).trim();
-    var from = msg.from ? (msg.from.username ? '@' + msg.from.username : (msg.from.first_name || '')) : '';
-
-    // Дедупликация: Telegram может повторно доставить то же обновление.
-    // Отвечаем на каждый update_id ровно один раз — это гасит любой цикл приветствий.
-    var uid = update.update_id;
-    if (uid !== undefined) {
-      var cache = CacheService.getScriptCache();
-      if (cache.get('upd_' + uid)) {
-        logWebhook_(uid, chatId, text, 'дубликат — пропущен');
-        console.log('doPost: дубликат update_id=' + uid + ' — пропущен');
-        return ok();
-      }
-      cache.put('upd_' + uid, '1', 21600);
-    }
-    logWebhook_(uid, chatId, text, 'обработан');
-    console.log('doPost: update_id=' + uid + ' chat=' + chatId + ' text=' + text);
-
-    if (/^\/start/.test(text)) {
-      sendMessage(chatId,
-        'Привет! Пришлите мне любой email — я сохраню его в Google-таблицу итогов ' +
-        '(лист «Задача 2»). Например: test@example.com');
-      return ok();
-    }
-
-    var emails = text.match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g);
-    if (emails && emails.length) {
-      var sheet = ensureEmailSheet_();
-      var now = Utilities.formatDate(new Date(), 'Europe/Moscow', 'dd.MM.yyyy HH:mm:ss');
-      emails.forEach(function (email) {
-        sheet.appendRow([now, email.toLowerCase(), text, from, String(chatId)]);
-      });
-      console.log('saved: ' + emails.join(', '));
-      sendMessage(chatId, '✅ Сохранено в таблицу: ' + emails.join(', '));
-    } else {
-      sendMessage(chatId, 'Это не похоже на email 🤔 Пришлите адрес вида name@example.com — он попадёт в таблицу.');
-    }
+    processUpdate_(JSON.parse(e.postData.contents));
   } catch (err) {
     console.error('doPost error: ' + (err && err.stack ? err.stack : err));
   }
   // Всегда 200, иначе Telegram ретраит обновление бесконечно.
   return ok();
+}
+
+function processUpdate_(update) {
+  var msg = update.message || update.edited_message;
+  if (!msg || !msg.text) return;
+
+  var chatId = msg.chat.id;
+  var text = String(msg.text).trim();
+  var from = msg.from ? (msg.from.username ? '@' + msg.from.username : (msg.from.first_name || '')) : '';
+
+  // Дедупликация: одно обновление — ровно один ответ, даже при повторной доставке.
+  var uid = update.update_id;
+  if (uid !== undefined) {
+    var cache = CacheService.getScriptCache();
+    if (cache.get('upd_' + uid)) {
+      logWebhook_(uid, chatId, text, 'дубликат — пропущен');
+      console.log('дубликат update_id=' + uid + ' — пропущен');
+      return;
+    }
+    cache.put('upd_' + uid, '1', 21600);
+  }
+  logWebhook_(uid, chatId, text, 'обработан');
+  console.log('update_id=' + uid + ' chat=' + chatId + ' text=' + text);
+
+  if (/^\/start/.test(text)) {
+    sendMessage(chatId,
+      'Привет! Пришлите мне любой email — я сохраню его в Google-таблицу итогов ' +
+      '(лист «Задача 2»). Например: test@example.com');
+    return;
+  }
+
+  var emails = text.match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g);
+  if (emails && emails.length) {
+    var sheet = ensureEmailSheet_();
+    var now = Utilities.formatDate(new Date(), 'Europe/Moscow', 'dd.MM.yyyy HH:mm:ss');
+    emails.forEach(function (email) {
+      sheet.appendRow([now, email.toLowerCase(), text, from, String(chatId)]);
+    });
+    console.log('saved: ' + emails.join(', '));
+    sendMessage(chatId, '✅ Сохранено в таблицу: ' + emails.join(', '));
+  } else {
+    sendMessage(chatId, 'Это не похоже на email 🤔 Пришлите адрес вида name@example.com — он попадёт в таблицу.');
+  }
+}
+
+/* ---------- Polling (основной режим: Telegram не принимает 302-редирект Apps Script) ---------- */
+
+// Запустите ОДИН раз: снимает вебхук (застрявшие сообщения сохранятся),
+// создаёт триггер раз в минуту и сразу обрабатывает накопившуюся очередь.
+function startPolling() {
+  var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + CONFIG.BOT_TOKEN + '/deleteWebhook', {
+    method: 'post', contentType: 'application/json',
+    payload: JSON.stringify({ drop_pending_updates: false }),
+    muteHttpExceptions: true
+  });
+  console.log('startPolling deleteWebhook: ' + res.getContentText());
+
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'pollUpdates') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('pollUpdates').timeBased().everyMinutes(1).create();
+
+  pollUpdates();
+  var msg = 'Polling запущен: бот проверяет сообщения раз в минуту. Ответ приходит в течение ~минуты.';
+  console.log(msg);
+  return msg;
+}
+
+function stopPolling() {
+  var n = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'pollUpdates') { ScriptApp.deleteTrigger(t); n++; }
+  });
+  return 'Остановлено триггеров: ' + n;
+}
+
+// Забирает новые сообщения через getUpdates и обрабатывает их.
+function pollUpdates() {
+  var props = PropertiesService.getScriptProperties();
+  var offset = Number(props.getProperty('tg_offset') || 0);
+  var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + CONFIG.BOT_TOKEN + '/getUpdates', {
+    method: 'post', contentType: 'application/json',
+    payload: JSON.stringify({ offset: offset, timeout: 0, allowed_updates: ['message'] }),
+    muteHttpExceptions: true
+  });
+  if (res.getResponseCode() !== 200) {
+    console.error('getUpdates HTTP ' + res.getResponseCode() + ': ' + res.getContentText());
+    return;
+  }
+  var data = JSON.parse(res.getContentText());
+  if (!data.ok || !data.result || !data.result.length) return;
+  data.result.forEach(function (u) {
+    try { processUpdate_(u); } catch (err) { console.error('poll process: ' + err); }
+    if (typeof u.update_id === 'number' && u.update_id >= offset) {
+      props.setProperty('tg_offset', String(u.update_id + 1));
+    }
+  });
 }
 
 // Журнал входящих обновлений — лист «Лог вебхука» (создаётся автоматически).
