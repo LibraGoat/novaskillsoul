@@ -29,7 +29,7 @@ var CONFIG = {
   REPO_URL: 'https://github.com/LibraGoat/novaskillsoul',
   SHEET_SUMMARY: 'Задание №1',
   SHEET_EMAILS: 'Задача 2',
-  TIME_SPENT: 'уточняется в конце работы',    // фактическое время работы
+  TIME_SPENT: '≈ 1 ч 47 мин (17.12.2026, 08:56–10:43 MSK), включая отладку бота',
   AI_TOOLS: 'Qwen Code (CLI-агент, модель Qwen3-Coder) — аналитика, вёрстка, JS, Apps Script; встроенный skill dataviz — палитра графиков'
 };
 
