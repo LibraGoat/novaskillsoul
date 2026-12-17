@@ -49,8 +49,11 @@ function setup() {
   var s1 = ss.getSheetByName(CONFIG.SHEET_SUMMARY);
   if (!s1) s1 = ss.insertSheet(CONFIG.SHEET_SUMMARY);
   s1.clear();
-  s1.getRange('A1:B1').setValues([['Тестовое задание LENIVINS.AI — AI Intern Product Builder', '']]);
-  s1.getRange('A1:B1').merge().setFontWeight('bold').setFontSize(13);
+  // breakApart обязателен: clear() не снимает объединение ячеек,
+  // и повторный setValues в объединённый диапазон падает (лист остаётся пустым).
+  s1.getRange('A1:B1').breakApart();
+  s1.getRange('A1').setValue('Тестовое задание LENIVINS.AI — AI Intern Product Builder');
+  s1.getRange('A1').setFontWeight('bold').setFontSize(13);
   s1.getRange('A2:B8').setValues([
     ['Параметр', 'Значение'],
     ['Ссылка на опубликованную страницу (Задание №1)', CONFIG.SITE_URL],
@@ -72,6 +75,20 @@ function setup() {
   if (def && ss.getSheets().length > 2 && def.getLastRow() === 0) ss.deleteSheet(def);
 
   return 'Готово: листы «' + CONFIG.SHEET_SUMMARY + '» и «' + CONFIG.SHEET_EMAILS + '» созданы и заполнены.';
+}
+
+// Удаляет тестовые строки отладки (Chat ID = 0: TEST / PROBE / SELF-TEST / WEBHOOK-TEST).
+// Реальные сообщения пользователей не трогает. Запустите один раз перед сдачей.
+function cleanupTestRows() {
+  var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_EMAILS);
+  if (!s) return 'Лист «' + CONFIG.SHEET_EMAILS + '» не найден.';
+  var removed = 0;
+  for (var r = s.getLastRow(); r >= 2; r--) {
+    if (String(s.getRange(r, 5).getValue()) === '0') { s.deleteRow(r); removed++; }
+  }
+  var msg = 'Удалено тестовых строк: ' + removed;
+  console.log(msg);
+  return msg;
 }
 
 // Лёгкое создание листа email без UI-методов — безопасно внутри вебхука.
