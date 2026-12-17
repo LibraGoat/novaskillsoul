@@ -15,8 +15,8 @@
 var CONFIG = {
   BOT_TOKEN: 'PASTE_BOT_TOKEN_HERE',          // токен от @BotFather
   WEBAPP_URL: 'PASTE_WEBAPP_URL_HERE',        // URL развёртывания, заканчивается на /exec
-  SITE_URL: 'PASTE_SITE_URL_HERE',            // ссылка на опубликованный лендинг
-  REPO_URL: 'PASTE_REPO_URL_HERE',            // ссылка на репозиторий с кодом
+  SITE_URL: 'https://libragoat.github.io/novaskillsoul/',
+  REPO_URL: 'https://github.com/LibraGoat/novaskillsoul',
   SHEET_SUMMARY: 'Задание №1',
   SHEET_EMAILS: 'Задача 2',
   TIME_SPENT: 'уточняется в конце работы',    // фактическое время работы
