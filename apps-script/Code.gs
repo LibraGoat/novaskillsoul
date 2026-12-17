@@ -186,6 +186,16 @@ function deleteWebhook() {
 
 /* ---------- Диагностика ---------- */
 
+// Показывает, КАКОЙ бот привязан к токену в CONFIG (username, id, имя).
+// Сравните username с тем ботом, в котором вы переписываетесь!
+function whoAmI() {
+  var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + CONFIG.BOT_TOKEN + '/getMe',
+    { muteHttpExceptions: true });
+  var body = res.getContentText();
+  console.log('whoAmI: ' + body);
+  return body;
+}
+
 // Прогон логики вебхука без Telegram: имитирует /start и email.
 // Ожидаемо: в логе 'saved: test@example.com', на листе «Задача 2» новая строка.
 function testDoPost() {
