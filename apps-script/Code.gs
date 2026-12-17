@@ -155,6 +155,7 @@ function setWebhook() {
     var auto = ScriptApp.getService().getUrl();
     if (auto && auto.indexOf('/exec') !== -1) url = auto;
   }
+  console.log('setWebhook: ставлю URL = ' + url);
   var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + CONFIG.BOT_TOKEN + '/setWebhook', {
     method: 'post',
     contentType: 'application/json',
@@ -162,19 +163,25 @@ function setWebhook() {
     payload: JSON.stringify({ url: url, allowed_updates: ['message'], drop_pending_updates: true }),
     muteHttpExceptions: true
   });
-  return res.getContentText();
+  var body = res.getContentText();
+  console.log('setWebhook ответ: ' + body);
+  return body;
 }
 
 function getWebhookInfo() {
   var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + CONFIG.BOT_TOKEN + '/getWebhookInfo',
     { muteHttpExceptions: true });
-  return res.getContentText();
+  var body = res.getContentText();
+  console.log('getWebhookInfo: ' + body);
+  return body;
 }
 
 function deleteWebhook() {
   var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + CONFIG.BOT_TOKEN + '/deleteWebhook',
     { muteHttpExceptions: true });
-  return res.getContentText();
+  var body = res.getContentText();
+  console.log('deleteWebhook ответ: ' + body);
+  return body;
 }
 
 /* ---------- Диагностика ---------- */
