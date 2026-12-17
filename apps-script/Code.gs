@@ -102,7 +102,21 @@ function doPost(e) {
     var chatId = msg.chat.id;
     var text = String(msg.text).trim();
     var from = msg.from ? (msg.from.username ? '@' + msg.from.username : (msg.from.first_name || '')) : '';
-    console.log('doPost: chat=' + chatId + ' text=' + text);
+
+    // Дедупликация: Telegram может повторно доставить то же обновление.
+    // Отвечаем на каждый update_id ровно один раз — это гасит любой цикл приветствий.
+    var uid = update.update_id;
+    if (uid !== undefined) {
+      var cache = CacheService.getScriptCache();
+      if (cache.get('upd_' + uid)) {
+        logWebhook_(uid, chatId, text, 'дубликат — пропущен');
+        console.log('doPost: дубликат update_id=' + uid + ' — пропущен');
+        return ok();
+      }
+      cache.put('upd_' + uid, '1', 21600);
+    }
+    logWebhook_(uid, chatId, text, 'обработан');
+    console.log('doPost: update_id=' + uid + ' chat=' + chatId + ' text=' + text);
 
     if (/^\/start/.test(text)) {
       sendMessage(chatId,
@@ -128,6 +142,21 @@ function doPost(e) {
   }
   // Всегда 200, иначе Telegram ретраит обновление бесконечно.
   return ok();
+}
+
+// Журнал входящих обновлений — лист «Лог вебхука» (создаётся автоматически).
+function logWebhook_(uid, chatId, text, status) {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var s = ss.getSheetByName('Лог вебхука');
+    if (!s) {
+      s = ss.insertSheet('Лог вебхука');
+      s.appendRow(['Время (MSK)', 'update_id', 'chat_id', 'Текст', 'Статус']);
+      s.getRange('A1:E1').setFontWeight('bold').setBackground('#c8f031');
+    }
+    s.appendRow([Utilities.formatDate(new Date(), 'Europe/Moscow', 'dd.MM HH:mm:ss'),
+      String(uid), String(chatId), text, status]);
+  } catch (e) { console.error('logWebhook: ' + e); }
 }
 
 function ok() {
@@ -185,6 +214,25 @@ function deleteWebhook() {
 }
 
 /* ---------- Диагностика ---------- */
+
+// Полный HTTP-тест вебхука изнутри Google: POST на собственный /exec
+// (UrlFetchApp корректно следует редиректам). Ожидание: HTTP 200, тело {"ok":true}.
+// Побочный эффект: строка selftest-...@example.com на листе «Задача 2» — это тест.
+function selfTestWebhook() {
+  var url = CONFIG.WEBAPP_URL;
+  if (!url || url.indexOf('/exec') === -1) url = ScriptApp.getService().getUrl();
+  var payload = { update_id: Date.now(), message: {
+    message_id: 1, chat: { id: 0, type: 'private' },
+    from: { id: 0, first_name: 'SELF-TEST' }, text: 'selftest-' + Date.now() + '@example.com' } };
+  var res = UrlFetchApp.fetch(url, {
+    method: 'post', contentType: 'application/json',
+    payload: JSON.stringify(payload), muteHttpExceptions: true, followRedirects: true
+  });
+  var report = 'selfTestWebhook: HTTP ' + res.getResponseCode() +
+    ' | тело: ' + res.getContentText().substring(0, 200);
+  console.log(report);
+  return report;
+}
 
 // Показывает, КАКОЙ бот привязан к токену в CONFIG (username, id, имя).
 // Сравните username с тем ботом, в котором вы переписываетесь!
